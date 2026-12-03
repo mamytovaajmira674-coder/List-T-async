@@ -1,0 +1,16 @@
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\bin\Debug\net11.0\Registratura.exe
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\bin\Debug\net11.0\Registratura.deps.json
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\bin\Debug\net11.0\Registratura.runtimeconfig.json
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\bin\Debug\net11.0\Registratura.runtimeconfig.dev.json
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\bin\Debug\net11.0\Registratura.dll
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\bin\Debug\net11.0\Registratura.pdb
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\Registratura.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\Registratura.AssemblyInfoInputs.cache
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\Registratura.AssemblyInfo.cs
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\Registratura.csproj.CoreCompileInputs.cache
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\Registratura.dll
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\refint\Registratura.dll
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\Registratura.pdb
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\Registratura.genruntimeconfig.cache
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\ref\Registratura.dll
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\Registra.03A590FF.Up2Date
