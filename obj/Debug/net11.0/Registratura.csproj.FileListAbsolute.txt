@@ -14,3 +14,4 @@ C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\Regist
 C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\Registratura.genruntimeconfig.cache
 C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\ref\Registratura.dll
 C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\Registra.03A590FF.Up2Date
+C:\Users\EVO\OneDrive\Desktop\Registratura\Registratura\obj\Debug\net11.0\Registratura.sourcelink.json
