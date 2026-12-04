@@ -1,9 +1,10 @@
 using System;
+using System.Linq;
+using System.Threading.Tasks;
 using System.IO;
 using System.Text.Json;
 using System.Collections.Generic;
 
-// Наше собственное исключение для "талона не существует"
 public class TicketNotFoundException : Exception
 {
     public TicketNotFoundException(int ticket) 
@@ -12,7 +13,14 @@ public class TicketNotFoundException : Exception
     }
 }
 
-// Исключение для "очередь пуста"
+public class InvalidPinException : Exception
+{
+    public InvalidPinException(string pin) 
+        : base($"Неверный формат ПИН: {pin}. ПИН должен состоять ровно из 14 цифр.")
+    {
+    }
+}
+
 public class QueueEmptyException : Exception
 {
     public QueueEmptyException() : base("Очередь пуста — вызывать некого") { }
@@ -20,19 +28,77 @@ public class QueueEmptyException : Exception
 
 public class Registratura
 {
-    // Список теперь приватный (_queue), снаружи его никто не увидит
     private List<Patient> _queue = new List<Patient>();
     private int _lastTicket = 0;
     
-    // Кто сейчас в кабинете (для табло)
     public Patient? InRoom { get; private set; } = null;
+
+    // [УЛУЧШЕНИЕ 2: СТАТИСТИКА ДНЯ]
+    // Счётчики событий за день. Используем private set, чтобы внешний код (Program.cs)
+    // мог только читать эти цифры, но не мог случайно их изменить или обнулить.
+    public int ServedCount { get; private set; } = 0;   // Сколько пациентов вызвали в кабинет
+    public int LeftCount { get; private set; } = 0;     // Сколько ушло из очереди без приёма
+    public int NoPolicyCount { get; private set; } = 0; // Сколько отсеялось из-за отсутствия полиса ОМС
+
+    private GosReestr _gosReestr;
+    private Foms _foms;
+    private Archive _archive;
+
+    public Registratura(GosReestr gosReestr, Foms foms, Archive archive)
+    {
+        _gosReestr = gosReestr;
+        _foms = foms;
+        _archive = archive;
+    }
 
     public int Count()
     {
         return _queue.Count;
     }
 
-    // Добавить обычного
+    public async Task<Patient> RegisterAsync(string pin, string? phone)
+    {
+        // Проверяем, что ПИН состоит ровно из 14 цифр
+        if (pin.Length != 14 || !pin.All(c => char.IsDigit(c)))
+        {
+            throw new InvalidPinException(pin);
+        }
+
+        // Запускаем три независимых запроса к внешним сервисам одновременно (параллельно),
+        // чтобы не ждать каждый по очереди (экономим время: 2 сек вместо 4.5 сек)
+        Task<Citizen?> citizenTask = _gosReestr.FindAsync(pin);
+        Task<bool> policyTask = _foms.HasPolicyAsync(pin);
+        Task<string> medCardTask = _archive.GetCardNumberAsync(pin);
+
+        // Ждём, пока завершатся все три задачи
+        await Task.WhenAll(citizenTask, policyTask, medCardTask);
+
+        Citizen? citizen = await citizenTask;
+        bool hasPolicy = await policyTask;
+        string medCard = await medCardTask;
+
+        if (citizen == null)
+        {
+            throw new InvalidOperationException("Гражданин с таким ПИН не найден.");
+        }
+
+        if (!hasPolicy)
+        {
+            // [УЛУЧШЕНИЕ 2: СТАТИСТИКА ДНЯ] Увеличиваем счётчик отказов из-за отсутствия полиса
+            NoPolicyCount++;
+            throw new Exception("У вас нет полиса ОМС. Регистрация невозможна.");
+        }
+
+        Patient p = AddPatient(citizen.Name, phone);
+        p.Pin = citizen.Pin;
+        p.OmsPolicy = "ОМС-" + pin.Substring(10);
+        p.MedCardNumber = medCard;
+
+        Clock.Log($"Готово: {citizen.Name}, полис: {hasPolicy}, карта: {medCard}");
+
+        return p;
+    }
+
     public Patient AddPatient(string name, string? phone)
     {
         _lastTicket++;
@@ -41,12 +107,13 @@ public class Registratura
         return p;
     }
 
-    // Добавить льготника (без очереди)
     public Patient AddPriority(string name, string? phone)
     {
         _lastTicket++;
         var p = new Patient { Ticket = _lastTicket, Name = name, Phone = phone, IsPriority = true };
         
+        // Ищем первого обычного пациента, чтобы вставить льготника перед ним,
+        // но после других льготников (сохраняем порядок прихода среди льготников)
         int firstNormal = _queue.FindIndex(x => !x.IsPriority);
         if (firstNormal == -1)
             _queue.Add(p);
@@ -56,54 +123,71 @@ public class Registratura
         return p;
     }
 
-    // Узнать позицию (бросает исключение, если нет)
     public int GetPosition(int ticket)
     {
         int index = _queue.FindIndex(p => p.Ticket == ticket);
         if (index == -1)
         {
-            throw new TicketNotFoundException(ticket); // Бросаем ошибку!
+            throw new TicketNotFoundException(ticket);
         }
         return index;
     }
 
-    // Уйти из очереди (бросает исключение, если нет)
     public void RemovePatient(int ticket)
     {
-        int index = GetPosition(ticket); // переиспользуем поиск
+        int index = GetPosition(ticket);
         _queue.RemoveAt(index);
+        
+        // [УЛУЧШЕНИЕ 2: СТАТИСТИКА ДНЯ] Фиксируем, что пациент ушёл, не дождавшись приёма
+        LeftCount++;
     }
 
-    // Вызвать следующего (бросает исключение, если пусто)
     public void CallNext()
     {
         if (_queue.Count == 0)
         {
-            throw new QueueEmptyException(); // Бросаем ошибку!
+            throw new QueueEmptyException();
         }
         InRoom = _queue[0];
         _queue.RemoveAt(0);
+        
+        // [УЛУЧШЕНИЕ 2: СТАТИСТИКА ДНЯ] Фиксируем, что пациента приняли в кабинет
+        ServedCount++;
     }
 
-    // Получить следующего (для табло), не удаляя из очереди
     public Patient? GetNext()
     {
         if (_queue.Count == 0) return null;
         return _queue[0];
     }
 
-        // === СВОЕ УЛУЧШЕНИЕ: СОХРАНЕНИЕ В ФАЙЛ ===
-    
-    // Сохранить очередь в файл
+    // Метод для поиска объекта пациента по талону (нужен для расчёта времени ожидания в команде "где я")
+    public Patient GetPatient(int ticket)
+    {
+        var patient = _queue.FirstOrDefault(p => p.Ticket == ticket);
+        if (patient == null) throw new TicketNotFoundException(ticket);
+        return patient;
+    }
+
+    // Возвращает весь список очереди для отображения на табло
+    public List<Patient> GetQueue()
+    {
+        return _queue;
+    }
+
+    // [УЛУЧШЕНИЕ 3: СОХРАНЕНИЕ ОЧЕРЕДИ]
+    // Превращаем список пациентов в текст формата JSON и сохраняем на диск,
+    // чтобы очередь не пропала при закрытии или сбое программы.
     public void SaveToFile()
     {
         string json = JsonSerializer.Serialize(_queue);
         File.WriteAllText("queue.json", json);
     }
 
-    // Загрузить очередь из файла
+    // Восстанавливаем очередь при запуске программы
     public void LoadFromFile()
     {
+        // Проверяем существование файла, чтобы при первом запуске не упасть с FileNotFoundException
         if (File.Exists("queue.json"))
         {
             string json = File.ReadAllText("queue.json");
@@ -113,7 +197,7 @@ public class Registratura
             {
                 _queue = loadedQueue;
                 
-                // Восстанавливаем номер последнего талона, чтобы новые не повторялись
+                // Восстанавливаем счётчик талонов, чтобы новые номера не дублировали старые
                 if (_queue.Count > 0)
                 {
                     _lastTicket = _queue.Max(p => p.Ticket);

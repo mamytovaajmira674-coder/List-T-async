@@ -1,13 +1,21 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using System.IO;
+using System.Text.Json;
 
-var registratura = new Registratura();
+// Создаем сервисы для проверки граждан (Госреестр, ФОМС, Архив)
+var gosReestr = new GosReestr();
+var foms = new Foms();
+var archive = new Archive();
 
-registratura.LoadFromFile(); // Загружаем очередь, если файл существует
+// Создаем регистратуру и передаем ей сервисы
+var registratura = new Registratura(gosReestr, foms, archive);
 
-// =====================================================================
-// ЗАДАНИЕ "ШАГ 2: ОЧЕРЕДЬ В ОТДЕЛЬНОМ КЛАССЕ"
-// Мы создали класс Registratura, куда перенесли весь List<Patient>.
-// =====================================================================
+// [УЛУЧШЕНИЕ 1: СОХРАНЕНИЕ ОЧЕРЕДИ]
+// Загружаем очередь из файла queue.json при запуске, чтобы данные не терялись после перезапуска
+registratura.LoadFromFile(); 
 
 while (true)
 {
@@ -21,30 +29,40 @@ while (true)
         break;
     }
 
-    // =================================================================
-    // ЗАДАНИЕ "ОШИБКИ: ИСКЛЮЧЕНИЯ" (TRY-CATCH-FINALLY)
-    // Оборачиваем все команды в try, чтобы ловить ошибки.
-    // =================================================================
     try
     {
-        // [МИНИМУМ: КОМАНДА "ВСТАТЬ В ОЧЕРЕДЬ"]
         if (command == "1")
         {
-            // [МИНИМУМ: Спрашивать телефон. Enter = пропустить]
-            Console.Write("Имя: ");
-            string name = Console.ReadLine() ?? "";
+            Console.Write("Введите ПИН (14 цифр): ");
+            string? pin = Console.ReadLine() ?? "";
+
+            Clock.Restart(); // Запускаем секундомер для замера времени запросов к сервисам
             Console.Write("Телефон (Enter — пропустить): ");
             string? phone = Console.ReadLine();
             if (string.IsNullOrWhiteSpace(phone)) phone = null;
 
-            Patient p = registratura.AddPatient(name, phone);
+            // [УЛУЧШЕНИЕ 2: ТАБЛО НЕ ЗАВИСАЕТ]
+            // Запускаем регистрацию в фоне, но не ставим сразу await, чтобы программа не замирала.
+            // Пока задача выполняется (IsCompleted == false), печатаем точки каждые 300 мс.
+            Console.Write("Проверяем данные");
+            Task<Patient> regTask = registratura.RegisterAsync(pin, phone);
+
+            while (!regTask.IsCompleted)
+            {
+                Console.Write(".");
+                await Task.Delay(300); // Асинхронная пауза: освобождает поток, в отличие от Thread.Sleep
+            }
+            Console.WriteLine();
+
+            // Получаем результат выполнения задачи (если внутри была ошибка — она выбросится здесь)
+            Patient p = await regTask;
+            
             int pos = registratura.GetPosition(p.Ticket);
             Console.WriteLine($"Ваш талон: {p.Ticket}. Перед вами {pos} чел.");
         }
-        
-        // [МИНИМУМ: КОМАНДА "БЕЗ ОЧЕРЕДИ"]
         else if (command == "2")
         {
+            // Без очереди (льготник)
             Console.Write("Имя: ");
             string name = Console.ReadLine() ?? "";
             Console.Write("Телефон (Enter — пропустить): ");
@@ -52,97 +70,124 @@ while (true)
             if (string.IsNullOrWhiteSpace(phone)) phone = null;
 
             Patient p = registratura.AddPriority(name, phone);
-            Console.WriteLine($"Талон {p.Ticket} поставлен без очереди.");
+            Console.WriteLine($"Талон {p.Ticket} поставлен без очереди (льгота).");
         }
-        
-        // [МИНИМУМ: КОМАНДА "ГДЕ Я В ОЧЕРЕДИ"]
         else if (command == "3")
         {
+            // Где я
             Console.Write("Номер талона: ");
-            // Здесь используем int.Parse, чтобы при вводе буквы сработал catch (FormatException)
-            //int ticket = int.Parse(Console.ReadLine() ?? "");
-            string? input = Console.ReadLine();
-            if ( int.TryParse(input, out int ticket))
+            if (!int.TryParse(Console.ReadLine(), out int ticket))
             {
-                int position = registratura.GetPosition(ticket); 
-            Console.WriteLine($"Перед вами {position} чел.");
+                Console.WriteLine("Нужен номер талона (цифры).");
+                continue;
             }
-            // Если талона нет, метод GetPosition бросит TicketNotFoundException
-            else
-            {
-                Console.WriteLine("Номер талона пишется цифрами, например 15");
-            }
+
+            int pos = registratura.GetPosition(ticket);
+            var patient = registratura.GetPatient(ticket);
+            
+            // [УЛУЧШЕНИЕ 3: ВРЕМЯ ОЖИДАНИЯ]
+            // Вычисляем разницу между текущим временем и временем постановки в очередь (AddedAt)
+            var waitTime = DateTime.Now - patient.AddedAt;
+            Console.WriteLine($"Перед вами {pos} чел. Вы ждете уже {waitTime.TotalMinutes:0} мин.");
         }
-        
-        // [МИНИМУМ: КОМАНДА "УЙТИ ИЗ ОЧЕРЕДИ"]
         else if (command == "4")
         {
+            // Уйти из очереди
             Console.Write("Номер талона: ");
-            //int ticket = int.Parse(Console.ReadLine() ?? "");
-            string? input = Console.ReadLine();
-            if ( int.TryParse(input, out int ticket))
-            
+            if (!int.TryParse(Console.ReadLine(), out int ticket))
+            {
+                Console.WriteLine("Нужен номер талона (цифры).");
+                continue;
+            }
+
             registratura.RemovePatient(ticket);
             Console.WriteLine($"Талон {ticket} удалён из очереди.");
         }
-        
-        // [МИНИМУМ: КОМАНДА "ВЫЗВАТЬ СЛЕДУЮЩЕГО"]
         else if (command == "5")
         {
-            // Если очередь пуста, метод CallNext бросит QueueEmptyException
+            // Вызвать следующего
             registratura.CallNext();
             Patient? room = registratura.InRoom;
             Console.WriteLine($"Талон {room?.Ticket}, {room?.Name}, пройдите в кабинет");
         }
-        
-        // [МИНИМУМ: ТАБЛО (в кабинете и следующий)]
         else if (command == "6")
         {
-            Console.WriteLine("=== ТАБЛО ===");
-            Patient? room = registratura.InRoom;
-            Patient? next = registratura.GetNext();
-
-            Console.WriteLine(room is null ? "В кабинете: —" : $"В кабинете: талон {room.Ticket} {room.Name}");
-            Console.WriteLine(next is null ? "Следующий: —" : $"Следующий: талон {next.Ticket} {next.Name}");
+            // Табло
+            ShowBoard(registratura.GetQueue(), registratura.InRoom);
         }
         else
         {
             Console.WriteLine("Нет такой команды");
         }
     }
-    // [ЗАДАНИЕ: CATCH БЕЗ EX] - переменная не нужна, пишем свой текст
-    catch (FormatException) 
+    catch (FormatException)
     {
         Console.WriteLine("Номер талона пишется цифрами, например 15");
     }
-//чтобы ловить огромные числа  и чтобы программа не упала 
     catch (OverflowException)
     {
         Console.WriteLine("Слишком большое число. Введите номер талона поменьше.");
     }
-    // [ЗАДАНИЕ: CATCH С EX] - используем ex.Message из нашего исключения
-    catch (TicketNotFoundException ex) 
+    catch (Exception ex) when (ex.Message == "Гражданин с таким ПИН не найден." || ex.Message == "У вас нет полиса ОМС. Регистрация невозможна.")
     {
         Console.WriteLine(ex.Message);
     }
-    catch (QueueEmptyException ex) 
+    catch (TicketNotFoundException ex)
     {
         Console.WriteLine(ex.Message);
     }
-
-//ЗАДАНИЕ: ШАГ 4. ПОСЛЕДНЯЯ ЛИНИЯ ОБОРОНЫ]
-    // Этот catch стоит САМЫМ ПОСЛЕДНИМ. Он ловит любые ошибки, 
-    // о которых мы не подумали (которые не поймали catch выше).
-    // Если поставить его первым, компилятор выдаст ошибку CS0160.
-
-    catch (Exception  )
+    catch (QueueEmptyException ex)
+    {
+        Console.WriteLine(ex.Message);
+    }
+    catch (InvalidPinException ex)
+    {
+        // Ловим исключение, если ПИН состоит не из 14 цифр или содержит буквы
+        Console.WriteLine(ex.Message);
+    }
+    catch (Exception)
     {
         Console.WriteLine("Произошла непредвиденная ошибка. Пожалуйста, обратитесь к администратору.");
     }
-    // [ЗАДАНИЕ: FINALLY] - выполняется после каждой команды, даже после ошибки
-    finally 
+    finally
     {
-        registratura.SaveToFile(); // Сохраняем очередь в файл после каждой команды
+        // Блок finally срабатывает всегда (и после успеха, и после любой ошибки).
+        // Сохраняем актуальную очередь в файл после каждого действия и обновляем табло.
+        registratura.SaveToFile(); 
         Console.WriteLine($"[табло] в очереди {registratura.Count()} чел.");
     }
+}
+
+void ShowBoard(List<Patient> q, Patient? room)
+{
+    Console.WriteLine("=== ТАБЛО ===");
+    
+    if (room is null)
+    {
+        Console.WriteLine("В кабинете: —");
+    }
+    else
+    {
+        // [УЛУЧШЕНИЕ 3: ВРЕМЯ ОЖИДАНИЯ] Показываем, сколько минут пациент уже находится в системе
+        var waitTime = DateTime.Now - room.AddedAt;
+        Console.WriteLine($"В кабинете: талон {room.Ticket} {room.Name} (в системе {waitTime.TotalMinutes:0} мин.)");
+    }
+
+    if (q.Count == 0)
+    {
+        Console.WriteLine("Следующий: —");
+    }
+    else
+    {
+        var next = q[0];
+        // [УЛУЧШЕНИЕ 3: ВРЕМЯ ОЖИДАНИЯ] Показываем, сколько минут ждёт следующий по очереди
+        var waitTime = DateTime.Now - next.AddedAt;
+        Console.WriteLine($"Следующий: талон {next.Ticket} {next.Name} (ждет {waitTime.TotalMinutes:0} мин.)");
+    }
+
+    Console.WriteLine($"Всего в очереди: {q.Count}");
+
+    // [УЛУЧШЕНИЕ 4: СТАТИСТИКА ДНЯ]
+    // Выводим счётчики из класса Registratura (сколько приняли, сколько ушло, сколько без полиса)
+    Console.WriteLine($"[Статистика дня] Обслужено: {registratura.ServedCount} | Ушли: {registratura.LeftCount} | Без полиса: {registratura.NoPolicyCount}");
 }
