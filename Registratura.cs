@@ -142,6 +142,30 @@ public class Registratura
         LeftCount++;
     }
 
+    public List<Patient> RemoveWithoutOms()
+    {
+        var removed = new List<Patient>();
+
+        // Идём с конца списка к началу, чтобы при удалении не сбивались индексы
+        // и не возникала ошибка "Collection was modified" (как в foreach)
+        for (int i = _queue.Count - 1; i >= 0; i--)
+        {
+            if (!_queue[i].HasOms)
+            {
+                removed.Add(_queue[i]);
+                _queue.RemoveAt(i);
+                LeftCount++; // Обновляем статистику ушедших
+            }
+        }
+
+        // Разворачиваем список удалённых, чтобы вывести их по порядку очереди
+        removed.Reverse();
+        return removed;
+    }
+    // ===================================
+
+
+
     public void CallNext()
     {
         if (_queue.Count == 0)
@@ -203,6 +227,8 @@ public class Registratura
                     _lastTicket = _queue.Max(p => p.Ticket);
                 }
             }
+
+            
         }
     }
 }

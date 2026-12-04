@@ -11,4 +11,7 @@
     public string MedCardNumber { get; set; } = "";
 
      public DateTime AddedAt { get; set; } = DateTime.Now; // <--- Время постановки в очередь
+
+     public bool HasOms { get; set; } = true;//bag
+
 }

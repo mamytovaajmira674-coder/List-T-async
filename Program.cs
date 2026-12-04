@@ -10,8 +10,9 @@ var gosReestr = new GosReestr();
 var foms = new Foms();
 var archive = new Archive();
 
-// Создаем регистратуру и передаем ей сервисы
+// Создаем регистратуру и сервис отправки SMS
 var registratura = new Registratura(gosReestr, foms, archive);
+var sms = new SmsSender();
 
 // [УЛУЧШЕНИЕ 1: СОХРАНЕНИЕ ОЧЕРЕДИ]
 // Загружаем очередь из файла queue.json при запуске, чтобы данные не терялись после перезапуска
@@ -20,7 +21,7 @@ registratura.LoadFromFile();
 while (true)
 {
     Console.WriteLine();
-    Console.WriteLine("1 - встать   2 - без очереди   3 - где я   4 - уйти   5 - вызвать   6 - табло   0 - выход");
+    Console.WriteLine("1 - встать   2 - без очереди   3 - где я   4 - уйти   5 - вызвать   6 - табло   7 - без полиса   0 - выход");
     Console.Write("> ");
     string? command = Console.ReadLine();
 
@@ -76,6 +77,8 @@ while (true)
         {
             // Где я
             Console.Write("Номер талона: ");
+            //if (!int.TryParse(...)) Он проверяет, ввёл ли человек цифры. Если ввели буквы («привет»),
+            //  он просто пишет «Нужен номер талона» и возвращает в меню.
             if (!int.TryParse(Console.ReadLine(), out int ticket))
             {
                 Console.WriteLine("Нужен номер талона (цифры).");
@@ -109,11 +112,42 @@ while (true)
             registratura.CallNext();
             Patient? room = registratura.InRoom;
             Console.WriteLine($"Талон {room?.Ticket}, {room?.Name}, пройдите в кабинет");
+
+            // [РАЗДЕЛ 6: ОТПРАВКА SMS СЛЕДУЮЩЕМУ В ОЧЕРЕДИ]
+            var nextInQueue = registratura.GetNext();
+            if (nextInQueue != null)
+            {
+                try
+                {
+                    // Ждём завершения через await, чтобы перехватить ArgumentException, если нет телефона
+                    await sms.SendAsync(nextInQueue.Phone, "Вы следующий, подойдите к кабинету");
+                }
+                catch (ArgumentException ex)
+                {
+                    Console.WriteLine($"SMS не отправлено: {ex.Message}");
+                }
+            }
         }
         else if (command == "6")
         {
             // Табло
             ShowBoard(registratura.GetQueue(), registratura.InRoom);
+        }
+        else if (command == "7")
+        {
+            // [РАЗДЕЛ 6: ИСПРАВЛЕНИЕ БАГА] Отправляем всех без полиса ОМС в платную кассу
+            var removed = registratura.RemoveWithoutOms();
+            if (removed.Count == 0)
+            {
+                Console.WriteLine("В очереди нет пациентов без полиса ОМС.");
+            }
+            else
+            {
+                foreach (var p in removed)
+                {
+                    Console.WriteLine($"Талон {p.Ticket}, {p.Name}: полиса ОМС нет, пройдите в платную кассу");
+                }
+            }
         }
         else
         {
@@ -190,4 +224,22 @@ void ShowBoard(List<Patient> q, Patient? room)
     // [УЛУЧШЕНИЕ 4: СТАТИСТИКА ДНЯ]
     // Выводим счётчики из класса Registratura (сколько приняли, сколько ушло, сколько без полиса)
     Console.WriteLine($"[Статистика дня] Обслужено: {registratura.ServedCount} | Ушли: {registratura.LeftCount} | Без полиса: {registratura.NoPolicyCount}");
+}
+
+// [РАЗДЕЛ 6: ИСПРАВЛЕНИЕ БАГА С SMS]
+// Используем async Task вместо async void, чтобы исключения внутри метода
+// корректно перехватывались в блоке try-catch при вызове через await.
+class SmsSender
+{
+    public async Task SendAsync(string? phone, string text)
+    {
+        await Task.Delay(1000); // Имитация отправки через SMS-шлюз (1 секунда)
+
+        if (string.IsNullOrWhiteSpace(phone))
+        {
+            throw new ArgumentException("Не указан номер телефона");
+        }
+
+        Console.WriteLine($"[SMS на {phone}]: {text}");
+    }
 }
